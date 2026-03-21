@@ -1,0 +1,330 @@
+from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton
+from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, filters, ContextTypes
+import datetime, random
+
+# Estrutura dos Reinos e Títulos
+REINOS = [
+    "Mortal","Refinamento de Qi","Fundação Espiritual","Núcleo Dourado",
+    "Alma Nascente","Espírito Primordial","Corpo Imortal","Ascensão Celestial","Semi-Deus"
+]
+TITULOS = [
+    "Discípulo Iniciante","Discípulo Promissor","Cultivador da Fundação","Guardião do Núcleo",
+    "Ancião Espiritual","Mestre Primordial","Imortal Errante","Sábio Celestial","Soberano Divino"
+]
+
+class Cultivador:
+    def __init__(self, nome, user_id):
+        self.nome = nome
+        self.user_id = user_id
+        self.reino_index = 0
+        self.camada = 1
+        self.cultivo = 0
+        self.total_cultivo = 0
+        self.ultima_recompensa = None
+        self.conquistas = set()
+        self.mensagens = 0
+        self.emojis = 0
+        self.dinheiro = 100  # saldo inicial
+
+    @property
+    def reino(self):
+        return f"{REINOS[self.reino_index]} - Camada {self.camada}"
+
+    @property
+    def titulo(self):
+        return TITULOS[self.reino_index]
+
+    def ganhar_cultivo(self, pontos):
+        self.cultivo += pontos
+        self.total_cultivo += pontos
+        if self.cultivo >= 100:
+            self.cultivo = 0
+            self.camada += 1
+            if self.camada > 9:
+                self.camada = 1
+                if self.reino_index < len(REINOS)-1:
+                    self.reino_index += 1
+                    if self.reino_index == 1:
+                        self.conquistas.add("Primeiro Avanço de Reino")
+            return f"{self.nome} avançou para {self.reino} ({self.titulo})!"
+        return f"{self.nome} ganhou {pontos} pontos de cultivo. Total atual: {self.cultivo}"
+
+    def poder_total(self):
+        return self.reino_index*900 + self.camada*100 + self.cultivo
+
+    def recompensa_diaria(self):
+        hoje = datetime.date.today()
+        if self.ultima_recompensa != hoje:
+            self.ultima_recompensa = hoje
+            return self.ganhar_cultivo(20)
+        return None
+
+    def verificar_conquistas(self):
+        if self.total_cultivo >= 1000:
+            self.conquistas.add("Mil Cultivos")
+        if self.mensagens >= 100:
+            self.conquistas.add("Discípulo Dedicado")
+        if self.emojis >= 50:
+            self.conquistas.add("Mestre das Emoções")
+
+# Dicionário de jogadores
+jogadores = {}
+
+# --- Comandos ---
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.effective_user.id
+    nome = update.effective_user.first_name
+    if user_id not in jogadores:
+        jogadores[user_id] = Cultivador(nome, user_id)
+    await update.message.reply_text(f"Bem-vindo, {nome}! Você iniciou sua jornada como {jogadores[user_id].reino} ({jogadores[user_id].titulo}).")
+
+async def dao(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.effective_user.id
+    jogador = jogadores.get(user_id)
+    if jogador:
+        jogador.verificar_conquistas()
+        conquistas_texto = ", ".join(jogador.conquistas) if jogador.conquistas else "Nenhuma ainda"
+        await update.message.reply_text(
+            f"{jogador.nome} está em {jogador.reino} ({jogador.titulo})\n"
+            f"Cultivo atual: {jogador.cultivo}\n"
+            f"Conquistas: {conquistas_texto}\n"
+            f"Dinheiro: {jogador.dinheiro} moedas"
+        )
+    else:
+        await update.message.reply_text("Use /start para iniciar sua jornada.")
+
+async def eu(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.effective_user.id
+    jogador = jogadores.get(user_id)
+    if not jogador:
+        await update.message.reply_text("Use /start para iniciar sua jornada.")
+        return
+
+    keyboard = [
+        [InlineKeyboardButton("📖 Ver Status", callback_data="eu_status")],
+        [InlineKeyboardButton("🏅 Ver Conquistas", callback_data="eu_conquistas")],
+        [InlineKeyboardButton("💰 Ver Dinheiro", callback_data="eu_dinheiro")],
+        [InlineKeyboardButton("🛒 Shop", callback_data="shop")],
+        [InlineKeyboardButton("⬅️ Voltar", callback_data="voltar_menu")]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+
+    await update.message.reply_text(
+        f"👤 {jogador.nome}\nSelecione uma opção abaixo:",
+        reply_markup=reply_markup
+    )
+
+# Variáveis globais
+nome_mundo = None
+lista_celestial = []
+joia_do_caos = set()  # IDs de jogadores que possuem a Joia do Caos
+
+async def elite(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    global lista_celestial, joia_do_caos
+    if not jogadores:
+        await update.message.reply_text("Nenhum cultivador iniciou a jornada ainda.")
+        return
+    ranking_lista = sorted(jogadores.values(), key=lambda j: j.poder_total(), reverse=True)
+    texto = f"🏆 Elite dos Cultivadores - {nome_mundo or 'Mundo Sem Nome'} 🏆\n\n"
+    for i, jogador in enumerate(ranking_lista[:10], start=1):
+        texto += f"{i}. {jogador.nome} - {jogador.reino} ({jogador.titulo}) Cultivo: {jogador.cultivo}, Dinheiro: {jogador.dinheiro}\n"
+
+    # Cálculo do Nível de Mundo
+    total_jogadores = len(jogadores)
+    poder_medio = sum(j.poder_total() for j in jogadores.values()) // total_jogadores
+    if poder_medio < 500:
+        nivel_mundo = "Mortal"
+    elif poder_medio < 2000:
+        nivel_mundo = "Superior"
+    elif poder_medio < 5000:
+        nivel_mundo = "Divino"
+    elif poder_medio < 10000:
+        nivel_mundo = "Celestial Plano Imortal"
+    else:
+        nivel_mundo = "Reino dos Deuses"
+
+    texto += f"\n🌍 Nível do Mundo atual: {nivel_mundo}\n"
+    texto += f"👥 Jogadores ativos: {total_jogadores}\n"
+
+    # Evolução coletiva: bônus ao subir de nível + log de eventos
+    evento = None
+    for jogador in jogadores.values():
+        if nivel_mundo == "Superior":
+            jogador.ganhar_cultivo(10)
+            evento = f"⚡ O mundo {nome_mundo or 'Sem Nome'} ascendeu ao nível **Superior**! Todos receberam +10 XP."
+        elif nivel_mundo == "Divino":
+            jogador.ganhar_cultivo(20)
+            jogador.conquistas.add("Bênção Divina")
+            joia_do_caos.add(jogador.user_id)  # entrega Joia do Caos
+            evento = f"✨ O mundo {nome_mundo or 'Sem Nome'} alcançou o nível **Divino**! Todos receberam +20 XP, a conquista 'Bênção Divina' e a Joia do Caos."
+        elif nivel_mundo == "Celestial Plano Imortal":
+            jogador.ganhar_cultivo(30)
+            jogador.conquistas.add("Proteção Celestial")
+            evento = f"🌌 O mundo {nome_mundo or 'Sem Nome'} evoluiu para **Celestial Plano Imortal**! Todos receberam +30 XP e a conquista 'Proteção Celestial'."
+        elif nivel_mundo == "Reino dos Deuses":
+            jogador.ganhar_cultivo(50)
+            jogador.conquistas.add("Herança dos Deuses")
+            evento = f"👑 O mundo {nome_mundo or 'Sem Nome'} atingiu o **Reino dos Deuses**! Todos receberam +50 XP e a conquista 'Herança dos Deuses'."
+
+    await update.message.reply_text(texto)
+    if evento:
+        lista_celestial.append(evento)
+        await update.message.reply_text(f"📜 Lista Celestial: {evento}")
+
+# --- Nomear Mundo ---
+async def nomear_mundo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    global nome_mundo
+    user_id = update.effective_user.id
+
+    if nome_mundo and user_id not in joia_do_caos:
+        await update.message.reply_text("❌ O mundo já foi nomeado. Só pode ser alterado com a Joia do Caos.")
+        return
+
+    if context.args:
+        nome_mundo = " ".join(context.args)
+        anuncio = f"🌍 O mundo foi nomeado como **{nome_mundo}**!"
+        lista_celestial.append(anuncio)
+        await update.message.reply_text(anuncio)
+    else:
+        await update.message.reply_text("❌ Use: /NomearMundo <nome>")
+
+# --- Evoluir Título com Joia do Caos ---
+async def evoluir_titulo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.effective_user.id
+    jogador = jogadores.get(user_id)
+    if not jogador:
+        await update.message.reply_text("❌ Você ainda não iniciou sua jornada.")
+        return
+    if user_id not in joia_do_caos:
+        await update.message.reply_text("❌ Você não possui a Joia do Caos.")
+        return
+
+    jogador.titulo = f"{jogador.titulo} Supremo"
+    joia_do_caos.remove(user_id)
+    anuncio = f"💎 {jogador.nome} usou a Joia do Caos e evoluiu seu título para {jogador.titulo}!"
+    lista_celestial.append(anuncio)
+    await update.message.reply_text(anuncio)
+
+# --- Lista Celestial (Feitos) ---
+async def feitos(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not lista_celestial:
+        await update.message.reply_text("📜 A Lista Celestial ainda não possui registros.")
+    else:
+        texto = "📜 Lista Celestial - Grandes Feitos 📜\n\n"
+        for evento in lista_celestial[-10:]:  # últimos 10 eventos
+            texto += f"- {evento}\n"
+        await update.message.reply_text(texto)
+
+# --- Detectar ultrapassagem no ranking ---
+def verificar_ultrapassagem(novo_lider):
+    global lista_celestial
+    anuncio = f"🔥 {novo_lider.nome} ultrapassou todos e se tornou o novo líder do ranking! Um feito histórico registrado na Lista Celestial."
+    lista_celestial.append(anuncio)
+    return anuncio
+
+# --- Evoluir Título com Joia do Caos ---
+async def evoluir_titulo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.effective_user.id
+    jogador = jogadores.get(user_id)
+    if not jogador:
+        await update.message.reply_text("❌ Você ainda não iniciou sua jornada.")
+        return
+    if user_id not in joia_do_caos:
+        await update.message.reply_text("❌ Você não possui a Joia do Caos.")
+        return
+
+    jogador.titulo = f"{jogador.titulo} Supremo"
+    joia_do_caos.remove(user_id)
+    anuncio = f"💎 {jogador.nome} usou a Joia do Caos e evoluiu seu título para {jogador.titulo}!"
+    lista_celestial.append(anuncio)
+    await update.message.reply_text(anuncio)
+
+# --- Notificação de Chegada ---
+async def alerta_chegada(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    for membro in update.message.new_chat_members:
+        user_id = membro.id
+        jogador = jogadores.get(user_id)
+        if jogador:
+            keyboard = [[InlineKeyboardButton("📖 Ver Status", callback_data="eu_status")]]
+            reply_markup = InlineKeyboardMarkup(keyboard)
+            anuncio = f"⚔️ Um cultivador lendário chegou: {jogador.nome}! Bem-vindo ao mundo {nome_mundo or 'Sem Nome'}."
+            lista_celestial.append(anuncio)
+            await update.message.reply_text(anuncio, reply_markup=reply_markup)
+
+# --- Painel de Administrador ---
+administrador_id = 7577605327  # ID fixo do Administrador
+
+async def painel_admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.effective_user.id
+    if user_id != administrador_id:
+        await update.message.reply_text("❌ Apenas o Administrador pode acessar o Painel.")
+        return
+
+    keyboard = [
+        [InlineKeyboardButton("➕ Adicionar Moderador", callback_data="add_mod")],
+        [InlineKeyboardButton("➖ Remover Moderador", callback_data="remove_mod")],
+        [InlineKeyboardButton("🔒 Ocultar Status", callback_data="ocultar_admin")],
+        [InlineKeyboardButton("📜 Ver Cargos", callback_data="ver_cargos")],
+        [InlineKeyboardButton("⬅️ Voltar", callback_data="voltar_admin")]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    await update.message.reply_text("👑 Painel do Administrador", reply_markup=reply_markup)
+
+# --- Callback do Painel ---
+async def painel_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    user_id = query.from_user.id
+
+    if user_id != administrador_id:
+        await query.message.reply_text("❌ Apenas o Administrador pode usar essas funções.")
+        return
+
+    if query.data == "add_mod":
+        keyboard = [[InlineKeyboardButton("⬅️ Voltar", callback_data="painel_admin")]]
+        await query.message.reply_text("Use /AddModerador <user_id> para adicionar um Moderador.", reply_markup=InlineKeyboardMarkup(keyboard))
+    elif query.data == "remove_mod":
+        keyboard = [[InlineKeyboardButton("⬅️ Voltar", callback_data="painel_admin")]]
+        await query.message.reply_text("Use /RemoveModerador <user_id> para remover um Moderador.", reply_markup=InlineKeyboardMarkup(keyboard))
+    elif query.data == "ocultar_admin":
+        ocultados.add(user_id)
+        anuncio = "🔒 Administrador ocultou seu status permanentemente."
+        lista_celestial.append(anuncio)
+        keyboard = [[InlineKeyboardButton("⬅️ Voltar", callback_data="painel_admin")]]
+        await query.message.reply_text(anuncio, reply_markup=InlineKeyboardMarkup(keyboard))
+    elif query.data == "ver_cargos":
+        texto = "📜 Lista de Cargos:\n"
+        texto += f"👑 Administrador: {administrador_id}\n"
+        if moderadores:
+            texto += "🛡️ Moderadores:\n"
+            for mod in moderadores:
+                texto += f"- {mod}\n"
+        else:
+            texto += "Nenhum Moderador registrado.\n"
+        keyboard = [[InlineKeyboardButton("⬅️ Voltar", callback_data="painel_admin")]]
+        await query.message.reply_text(texto, reply_markup=InlineKeyboardMarkup(keyboard))
+    elif query.data == "voltar_admin":
+        await painel_admin(update, context)
+
+# --- Inicialização do Bot ---
+def main():
+    app = Application.builder().token("8492095741:AAH494fNJlixSXOparlh1YGIuH3gbsA_Zic").build()
+
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("Dão", dao))
+    app.add_handler(CommandHandler("Eu", eu))
+    app.add_handler(CommandHandler("Elite", elite))
+    app.add_handler(CommandHandler("NomearMundo", nomear_mundo))
+    app.add_handler(CommandHandler("EvoluirTitulo", evoluir_titulo))
+    app.add_handler(CommandHandler("Feitos", feitos))
+    app.add_handler(CommandHandler("RankingMundos", ranking_mundos))
+    app.add_handler(CommandHandler("AddModerador", add_moderador))
+    app.add_handler(CommandHandler("RemoveModerador", remove_moderador))
+    app.add_handler(CommandHandler("OcultarStatus", ocultar_status))
+    app.add_handler(CallbackQueryHandler(eu_callback))
+    app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, alerta_chegada))
+    app.add_handler(MessageHandler(filters.ALL, interacao))
+
+    app.run_polling()
+
+if __name__ == "__main__":
+    main()
